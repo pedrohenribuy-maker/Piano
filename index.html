@@ -1,0 +1,191 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#15141a">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<title>Piano Ouvinte</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<style>
+:root{--bg:#f6f4ef;--card:#fff;--tx:#1d1b18;--mut:#6d675e;--ac:#e8590c;--ok:#2f9e44;--bad:#e03131;--key:#fff;--blk:#1d1b18;--line:#e3ded3;
+box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#15141a;--card:#201f27;--tx:#f1eee8;--mut:#a29c92;--ac:#ff922b;--ok:#51cf66;--bad:#ff6b6b;--key:#e9e5dc;--blk:#0c0b10;--line:#2e2c37}}
+:root[data-theme="dark"]{--bg:#15141a;--card:#201f27;--tx:#f1eee8;--mut:#a29c92;--ac:#ff922b;--ok:#51cf66;--bad:#ff6b6b;--key:#e9e5dc;--blk:#0c0b10;--line:#2e2c37}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--tx);font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+.wrap{max-width:720px;margin:0 auto;padding:14px}
+h1{font-size:20px;margin:4px 0 12px}
+.bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:10px}
+select,button{font:inherit;padding:9px 12px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--tx)}
+button.p{background:var(--ac);color:#fff;border-color:transparent;font-weight:600}
+button.on{background:var(--ok);color:#fff;border-color:transparent}
+label{font-size:14px;color:var(--mut);display:flex;gap:6px;align-items:center}
+.stat{display:flex;justify-content:space-between;gap:8px;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:10px 12px;margin-bottom:10px;font-size:15px}
+#fb{font-weight:600}
+.meter{height:6px;background:var(--line);border-radius:3px;overflow:hidden;margin-bottom:10px}
+#lv{height:100%;width:0;background:var(--ac)}
+canvas{width:100%;display:block;border-radius:14px;border:1px solid var(--line);touch-action:manipulation}
+.hint{font-size:13px;color:var(--mut);margin-top:10px;line-height:1.4}
+</style>
+</head>
+<body>
+<div class="wrap">
+<h1>🎹 Piano Ouvinte</h1>
+<div class="bar">
+<select id="song"></select>
+<button id="mic" class="p">🎤 Ativar microfone</button>
+<button id="rst">Reiniciar</button>
+<button id="rec">⏺ Gravar</button>
+<button id="ply">▶ Ouvir</button>
+<button id="del">🗑 Apagar</button>
+<label><input type="checkbox" id="oct" checked> Qualquer oitava</label>
+</div>
+<div class="stat"><span id="ls">Ouvindo: —</span><span id="fb">Toque a nota destacada</span></div>
+<div class="meter"><div id="lv"></div></div>
+<canvas id="cv"></canvas>
+<div class="hint">A música espera você acertar cada nota. Toque no seu piano ou instrumento (ou assobie!). Sem microfone, toque nas teclas da tela. Detecta uma nota por vez. Use ⏺ Gravar para criar sua própria música; ela fica salva neste aparelho.</div>
+</div>
+<script>
+const SONGS={
+"Ode à Alegria":[64,64,65,67,67,65,64,62,60,60,62,64,64,62,62,64,64,65,67,67,65,64,62,60,60,62,64,62,60,60],
+"Brilha, Brilha Estrelinha":[60,60,67,67,69,69,67,65,65,64,64,62,62,60],
+"Frère Jacques":[60,62,64,60,60,62,64,60,64,65,67,64,65,67,67,69,67,65,64,60,67,69,67,65,64,60,60,67,60,60,67,60]
+};
+const NM=['Dó','Dó#','Ré','Ré#','Mi','Fá','Fá#','Sol','Sol#','Lá','Lá#','Si'];
+const name=m=>NM[m%12]+(Math.floor(m/12)-1);
+const LO=60,HI=84,isB=m=>[1,3,6,8,10].includes(m%12);
+const whites=[];for(let m=LO;m<=HI;m++)if(!isB(m))whites.push(m);
+const $=id=>document.getElementById(id);
+const cv=$('cv'),cx=cv.getContext('2d');
+let W=0,H=0,KH=0,ww=0,C={};
+function theme(){const s=getComputedStyle(document.documentElement);['bg','card','tx','mut','ac','ok','bad','key','blk','line'].forEach(k=>C[k]=s.getPropertyValue('--'+k).trim())}
+function resize(){const d=devicePixelRatio||1;W=cv.clientWidth;H=Math.round(Math.min(520,Math.max(400,innerHeight*0.6)));cv.style.height=H+'px';cv.width=W*d;cv.height=H*d;cx.setTransform(d,0,0,d,0,0);KH=Math.round(H*0.24);ww=W/whites.length;theme()}
+matchMedia('(prefers-color-scheme:dark)').addEventListener('change',theme);
+addEventListener('resize',resize);
+function keyRect(m){if(!isB(m)){const i=whites.indexOf(m);return{x:i*ww,w:ww,b:false}}const i=whites.indexOf(m-1);const bw=ww*0.6;return{x:(i+1)*ww-bw/2,w:bw,b:true}}
+// state
+let seq=[],idx=0,scroll=0,hits=0,miss=0,flash={},lastHit=0,done=false;
+const sel=$('song');Object.keys(SONGS).forEach(k=>sel.add(new Option(k,k)));
+function start(){seq=SONGS[sel.value];idx=0;scroll=0;hits=0;miss=0;flash={};done=false;locked=false;$('fb').textContent='Toque a nota destacada';$('fb').style.color=''}
+sel.onchange=start;$('rst').onclick=start;
+function fb(t,c){$('fb').textContent=t;$('fb').style.color=c||''}
+function played(m){
+ if(playing)return false;
+ if(rec){recAdd(m);return true}
+ const b=idx;evalNote(m);return idx>b}
+function evalNote(m){
+ if(done)return;const t=seq[idx];
+ const ok=$('oct').checked?(m%12===t%12):(m===t);
+ if(ok){hits++;flash[t]={c:C.ok,t:performance.now()};idx++;scroll=1;lastHit=performance.now();
+  if(idx>=seq.length){done=true;fb('🎉 Terminou!',C.ok)}else fb('✔ Acertou! Próxima: '+NM[seq[idx]%12],C.ok)}
+ else if(performance.now()-lastHit>300){miss++;flash[m]={c:C.bad,t:performance.now()};fb('✘ Ouvi '+name(m)+', esperado '+NM[t%12],C.bad)}
+}
+// audio
+let ac,an,buf,micOn=false;
+$('mic').onclick=async()=>{
+ try{
+  ac=ac||new (window.AudioContext||window.webkitAudioContext)();await ac.resume();
+  const st=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:false}});
+  an=ac.createAnalyser();an.fftSize=2048;ac.createMediaStreamSource(st).connect(an);buf=new Float32Array(an.fftSize);
+  micOn=true;$('mic').textContent='🎤 Microfone ligado';$('mic').className='on';
+ }catch(e){fb('Microfone bloqueado ('+(e&&e.name||'erro')+'). Abra o link no navegador (Chrome/Safari) e permita o microfone.',C.bad)}
+};
+function tone(m){if(micOn)return;ac=ac||new (window.AudioContext||window.webkitAudioContext)();ac.resume();const o=ac.createOscillator(),g=ac.createGain();o.type='triangle';o.frequency.value=440*Math.pow(2,(m-69)/12);g.gain.setValueAtTime(.25,ac.currentTime);g.gain.exponentialRampToValueAtTime(.001,ac.currentTime+.6);o.connect(g).connect(ac.destination);o.start();o.stop(ac.currentTime+.6)}
+cv.addEventListener('pointerdown',e=>{
+ const r=cv.getBoundingClientRect(),x=e.clientX-r.left,y=e.clientY-r.top;if(y<H-KH)return;
+ let m=null;for(let k=LO;k<=HI;k++)if(isB(k)){const q=keyRect(k);if(x>=q.x&&x<=q.x+q.w&&y<H-KH*0.4){m=k;break}}
+ if(m===null){const i=Math.min(whites.length-1,Math.floor(x/ww));m=whites[i]}
+ tone(m);played(m);
+});
+function detect(sr){
+ an.getFloatTimeDomainData(buf);let s=0;for(let i=0;i<buf.length;i++)s+=buf[i]*buf[i];const rms=Math.sqrt(s/buf.length);
+ if(rms<0.012)return{rms,f:null};
+ const minL=Math.floor(sr/1100),maxL=Math.floor(sr/120),n=buf.length-maxL;let c0=0;for(let i=0;i<n;i++)c0+=buf[i]*buf[i];
+ const c=new Float32Array(maxL+2);let mx=0;
+ for(let l=minL;l<=maxL+1;l++){let a=0;for(let i=0;i<n;i++)a+=buf[i]*buf[i+l];c[l]=a/c0;if(c[l]>mx)mx=c[l]}
+ if(mx<0.5)return{rms,f:null};
+ for(let l=minL+1;l<=maxL;l++){if(c[l]>=0.9*mx&&c[l]>c[l-1]&&c[l]>=c[l+1]){const a=c[l-1],b=c[l],d=c[l+1],p=(a-d)/(2*(a-2*b+d))||0;return{rms,f:sr/(l+p)}}}
+ return{rms,f:null};
+}
+let cand=null,cc=0,nulls=0,locked=false,lockM=null,prevR=0,lastEval=null;
+function listen(){
+ if(!micOn||(done&&!rec))return;const{rms,f}=detect(ac.sampleRate);
+ $('lv').style.width=Math.min(100,rms*400)+'%';
+ const onset=rms>prevR*1.8&&rms>0.03;prevR=rms*0.5+prevR*0.5;
+ if(f===null){nulls++;cand=null;cc=0;if(nulls>8){locked=false;lastEval=null}$('ls').textContent='Ouvindo: —';return}
+ nulls=0;const fm=69+12*Math.log2(f/440),m=Math.round(fm);
+ if(m===cand)cc++;else{cand=m;cc=1}
+ const cents=Math.round((fm-m)*100);
+ $('ls').textContent='Ouvindo: '+name(m)+' ('+(cents>=0?'+':'')+cents+'¢)';
+ if(cc<3||m<48||m>96)return;
+ if(locked){if(m%12!==lockM%12||onset)locked=false;else return}
+ if(m===lastEval&&!onset)return;
+ lastEval=m;if(played(m)){locked=true;lockM=m}
+}
+// gravação
+let rec=false,recNotes=[],lastRecT=0,playing=false,USER={},GAPS={};
+function persist(){try{localStorage.setItem('piano-rec',JSON.stringify(USER))}catch(e){}}
+try{USER=JSON.parse(localStorage.getItem('piano-rec')||'{}')||{}}catch(e){USER={}}
+Object.keys(USER).forEach(k=>{SONGS[k]=USER[k].n;GAPS[k]=USER[k].g;sel.add(new Option(k,k))});
+function recAdd(m){while(m<LO)m+=12;while(m>HI)m-=12;const n=performance.now();
+ recNotes.push({m:m,g:recNotes.length?Math.min(1500,Math.round(n-lastRecT)):0});lastRecT=n;
+ flash[m]={c:C.ac,t:n};fb('⏺ '+recNotes.length+' notas · última: '+name(m),C.ac)}
+$('rec').onclick=()=>{
+ if(playing)return;
+ if(!rec){rec=true;done=false;recNotes=[];locked=false;lastEval=null;$('rec').textContent='⏹ Parar e salvar';$('rec').className='on';fb('Gravando… toque suas notas',C.ac);return}
+ rec=false;$('rec').textContent='⏺ Gravar';$('rec').className='';
+ if(recNotes.length<2){fb('Poucas notas — gravação descartada',C.bad);start();return}
+ let i=1;while(('Minha gravação '+i) in SONGS)i++;const nm='Minha gravação '+i;
+ const notes=recNotes.map(x=>x.m),gaps=recNotes.map(x=>x.g);
+ USER[nm]={n:notes,g:gaps};SONGS[nm]=notes;GAPS[nm]=gaps;sel.add(new Option(nm,nm));sel.value=nm;persist();start();
+ fb('✔ Salva! Treine ou ouça com ▶',C.ok)};
+function beep(m){ac=ac||new (window.AudioContext||window.webkitAudioContext)();ac.resume();const o=ac.createOscillator(),g=ac.createGain();o.type='triangle';o.frequency.value=440*Math.pow(2,(m-69)/12);g.gain.setValueAtTime(.25,ac.currentTime);g.gain.exponentialRampToValueAtTime(.001,ac.currentTime+.5);o.connect(g).connect(ac.destination);o.start();o.stop(ac.currentTime+.5)}
+$('ply').onclick=async()=>{
+ if(rec)return;
+ if(playing){playing=false;return}
+ playing=true;$('ply').textContent='⏹ Parar';const g=GAPS[sel.value]||[],s=seq;
+ for(let i=0;i<s.length&&playing;i++){
+  await new Promise(r=>setTimeout(r,i===0?0:(g[i]!=null?Math.max(120,g[i]):450)));
+  if(!playing)break;beep(s[i]);flash[s[i]]={c:C.ac,t:performance.now()}}
+ playing=false;$('ply').textContent='▶ Ouvir'};
+$('del').onclick=()=>{
+ const k=sel.value;if(!(k in USER)){fb('Só dá pra apagar gravações suas',C.bad);return}
+ delete USER[k];delete SONGS[k];delete GAPS[k];sel.remove(sel.selectedIndex);sel.selectedIndex=0;persist();start();fb('Gravação apagada')};
+// render
+function frame(){
+ listen();
+ cx.fillStyle=C.bg;cx.fillRect(0,0,W,H);
+ const hitY=H-KH;
+ cx.strokeStyle=C.line;cx.lineWidth=1;whites.forEach((m,i)=>{cx.beginPath();cx.moveTo(i*ww,0);cx.lineTo(i*ww,hitY);cx.stroke()});
+ cx.fillStyle=C.ac;cx.globalAlpha=.5;cx.fillRect(0,hitY-2,W,2);cx.globalAlpha=1;
+ scroll=Math.max(0,scroll-0.09);const gap=64,bh=54;
+ if(!done&&!rec)for(let i=Math.min(seq.length-1,idx+6);i>=idx;i--){
+  const q=keyRect(seq[i]),y=hitY-(i-idx)*gap-scroll*gap-bh-4;if(y<-bh)continue;
+  const first=i===idx;cx.globalAlpha=first?1:Math.max(.35,1-(i-idx)*.15);
+  cx.fillStyle=first?C.ac:(q.b?C.tx:C.mut);const bw=Math.max(q.w-4,10);
+  cx.beginPath();cx.roundRect(q.x+(q.w-bw)/2,y,bw,bh,8);cx.fill();
+  cx.fillStyle='#fff';cx.font='600 '+Math.min(14,bw*0.5)+'px system-ui';cx.textAlign='center';cx.textBaseline='middle';
+  cx.fillText(NM[seq[i]%12],q.x+q.w/2,y+bh/2);cx.globalAlpha=1;
+ }
+ const target=(done||rec)?-1:seq[idx],now=performance.now();
+ if(rec){cx.fillStyle=C.bad;cx.textAlign='center';cx.textBaseline='middle';cx.font='700 22px system-ui';cx.fillText('⏺ Gravando… toque suas notas',W/2,H*0.25);cx.fillStyle=C.mut;cx.font='16px system-ui';cx.fillText(recNotes.length+' notas',W/2,H*0.25+32)}
+ const fl=(m,b)=>{const f=flash[m];if(f&&now-f.t<400){cx.globalAlpha=1-(now-f.t)/400;cx.fillStyle=f.c;return true}return false};
+ whites.forEach((m,i)=>{
+  cx.fillStyle=C.key;cx.fillRect(i*ww+1,hitY,ww-2,KH);
+  if(m===target||m%12===target%12&&$('oct').checked&&target>=0){cx.fillStyle=C.ac;cx.globalAlpha=m===target?.35:.12;cx.fillRect(i*ww+1,hitY,ww-2,KH);cx.globalAlpha=1}
+  if(fl(m)){cx.fillRect(i*ww+1,hitY,ww-2,KH);cx.globalAlpha=1}
+  if(m%12===0){cx.fillStyle='#6d675e';cx.font='11px system-ui';cx.textAlign='center';cx.textBaseline='alphabetic';cx.fillText('Dó'+(Math.floor(m/12)-1),i*ww+ww/2,H-8)}
+ });
+ for(let m=LO;m<=HI;m++)if(isB(m)){const q=keyRect(m);cx.fillStyle=C.blk;cx.fillRect(q.x,hitY,q.w,KH*0.6);
+  if(fl(m)){cx.fillRect(q.x,hitY,q.w,KH*0.6);cx.globalAlpha=1}}
+ if(done){cx.fillStyle=C.tx;cx.textAlign='center';cx.textBaseline='middle';cx.font='700 26px system-ui';cx.fillText('🎉 Música completa!',W/2,H*0.3);
+  cx.font='16px system-ui';cx.fillStyle=C.mut;cx.fillText('Acertos: '+hits+'   Erros: '+miss,W/2,H*0.3+34)}
+ requestAnimationFrame(frame);
+}
+resize();start();frame();
+</script>
+<script>if('serviceWorker' in navigator)addEventListener('load',()=>navigator.serviceWorker.register('sw.js').catch(()=>{}))</script>
+</body>
+</html>
